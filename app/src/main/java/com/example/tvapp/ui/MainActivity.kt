@@ -11,11 +11,9 @@ import android.os.IBinder
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.ui.semantics.text
 import androidx.core.view.updateLayoutParams
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
-import androidx.glance.visibility
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -104,7 +102,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun updateUiForState(state: PlaybackState) {
+        updateStatusMessage(state)
+        updateFragment(state)
+        styleStatusOverlay(state)
+    }
 
+    private fun updateStatusMessage(state: PlaybackState) {
         val statusMessage = when (state) {
             is PlaybackState.NeedsPairing -> "Pairing Code:\n${state.pairingCode}"
             is PlaybackState.Syncing -> "Syncing..."
@@ -119,17 +122,14 @@ class MainActivity : FragmentActivity() {
         } else {
             binding.statusTextview.visibility = View.GONE
         }
+    }
 
-        // --- Fragment Swapping Logic ---
+    private fun updateFragment(state: PlaybackState) {
         val isPlayingOrPreparing = state is PlaybackState.Playing ||
                 state is PlaybackState.PlayingWeb ||
                 state is PlaybackState.Preparing
 
-        if (isPlayingOrPreparing) {
-            binding.fragmentContainer.visibility = View.VISIBLE
-        } else {
-            binding.fragmentContainer.visibility = View.GONE
-        }
+        binding.fragmentContainer.visibility = if (isPlayingOrPreparing) View.VISIBLE else View.GONE
 
         if (state is PlaybackState.Playing || state is PlaybackState.PlayingWeb) {
             val newFragment = when (state) {
@@ -153,8 +153,9 @@ class MainActivity : FragmentActivity() {
             }
             newFragment?.let { swapFragment(it) }
         }
+    }
 
-        // --- Overlay Style Logic ---
+    private fun styleStatusOverlay(state: PlaybackState) {
         val isBlocking = state is PlaybackState.NeedsPairing || state is PlaybackState.Error
         if (isBlocking) {
             binding.statusTextview.apply {

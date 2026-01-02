@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -31,16 +32,33 @@ class GoogleSlidesFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         val url = arguments?.getString(ARG_WEB_URL) ?: return
         setupWebView()
-<<<<<<< HEAD
-=======
-        // The URL is loaded directly from the CMS, assuming it is already the correct embed URL.
->>>>>>> 2ba9d17e9b76c55abb22feceae21672220ffc1ed
-        binding.webView.loadUrl(url)
+        binding.webView.loadUrl(formatUrlForGoogleSlides(url))
+    }
+
+    private fun formatUrlForGoogleSlides(originalUrl: String): String {
+        var embedUrl = originalUrl
+
+        // Replace /edit or /pub with /embed to get the correct presentation mode.
+        embedUrl = embedUrl.replace("/edit", "/embed")
+        embedUrl = embedUrl.replace("/pub", "/embed")
+
+        // Append necessary parameters for kiosk/signage playback.
+        if (!embedUrl.contains("?")) {
+            embedUrl += "?"
+        } else {
+            embedUrl += "&"
+        }
+        embedUrl += "start=true&loop=true&rm=minimal"
+
+        return embedUrl
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         binding.webView.apply {
+            // Add a WebChromeClient for progress and other browser UI events.
+            webChromeClient = WebChromeClient()
+
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
@@ -75,7 +93,6 @@ class GoogleSlidesFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-<<<<<<< HEAD
         // --- THE DEFINITIVE WEBVIEW MEMORY LEAK FIX ---
         binding.webView.apply {
             // Detach from the view hierarchy before destroying.
@@ -88,22 +105,6 @@ class GoogleSlidesFragment : Fragment() {
             // Finally, destroy the webview.
             destroy()
         }
-=======
-        // --- Definitive WebView Cleanup to Prevent Memory Leaks ---
-        binding.webView.apply {
-            // 1. Stop any loading
-            stopLoading()
-            // 2. Clear history, cache, and other state
-            clearHistory()
-            clearCache(true)
-            clearFormData()
-            // 3. Detach from the view hierarchy before destroying
-            (parent as? ViewGroup)?.removeView(this)
-            // 4. Finally, destroy the webview
-            destroy()
-        }
-        // --------------------------------------------------------
->>>>>>> 2ba9d17e9b76c55abb22feceae21672220ffc1ed
         _binding = null
     }
 
