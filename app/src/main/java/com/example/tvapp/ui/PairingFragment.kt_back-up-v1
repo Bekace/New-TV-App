@@ -1,0 +1,99 @@
+// package com.example.tvapp.ui
+// 
+// import android.annotation.SuppressLint
+// import android.content.Context
+// import android.graphics.Bitmap
+// import android.os.Bundle
+// import android.view.LayoutInflater
+// import android.view.View
+// import android.view.ViewGroup
+// import android.webkit.CookieManager
+// import android.webkit.WebSettings
+// import android.webkit.WebView
+// import android.webkit.WebViewClient
+// import androidx.fragment.app.Fragment
+// import com.example.tvapp.databinding.FragmentPairingBinding
+// 
+// class PairingFragment : Fragment() {
+// 
+//     private var _binding: FragmentPairingBinding? = null
+//     private val binding get() = _binding!!
+//     private var callback: PairingListener? = null
+// 
+//     interface PairingListener {
+//         fun onPairingSuccess(deviceCode: String)
+//     }
+// 
+//     override fun onAttach(context: Context) {
+//         super.onAttach(context)
+//         callback = context as? PairingListener
+//             ?: throw ClassCastException("$context must implement PairingListener")
+//     }
+// 
+//     override fun onCreateView(
+//         inflater: LayoutInflater,
+//         container: ViewGroup?,
+//         savedInstanceState: Bundle?
+//     ): View {
+//         _binding = FragmentPairingBinding.inflate(inflater, container, false)
+//         return binding.root
+//     }
+// 
+//     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+//         super.onViewCreated(view, savedInstanceState)
+//         setupWebView()
+//         binding.webView.loadUrl("https://v0-xkreen-ai.vercel.app/player?tv=true")
+//     }
+// 
+//     @SuppressLint("SetJavaScriptEnabled")
+//     private fun setupWebView() {
+//         binding.webView.apply {
+//             webViewClient = object : WebViewClient() {
+//                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+//                     binding.progressBar.visibility = View.VISIBLE
+//                     binding.webView.visibility = View.INVISIBLE
+//                 }
+// 
+//                 override fun onPageFinished(view: WebView, url: String) {
+//                     binding.progressBar.visibility = View.GONE
+//                     binding.webView.visibility = View.VISIBLE
+//                 }
+// 
+//                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+//                     if (url != null && url.contains("/player/")) {
+//                         val deviceCode = url.substringAfterLast("/")
+//                         if (deviceCode.isNotBlank()) {
+//                             callback?.onPairingSuccess(deviceCode)
+//                             // Return true to prevent the WebView from navigating to the new page
+//                             return true
+//                         }
+//                     }
+//                     return super.shouldOverrideUrlLoading(view, url)
+//                 }
+//             }
+// 
+//             settings.apply {
+//                 javaScriptEnabled = true
+//                 domStorageEnabled = true
+//                 databaseEnabled = true
+//                 cacheMode = WebSettings.LOAD_NO_CACHE // Pairing page should always be fresh
+//             }
+//             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+//         }
+//     }
+// 
+//     override fun onDetach() {
+//         super.onDetach()
+//         callback = null
+//     }
+// 
+//     override fun onDestroyView() {
+//         super.onDestroyView()
+//         binding.webView.destroy()
+//         _binding = null
+//     }
+// 
+//     companion object {
+//         fun newInstance() = PairingFragment()
+//     }
+// }

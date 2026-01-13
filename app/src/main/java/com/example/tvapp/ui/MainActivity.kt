@@ -5,17 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ActivityInfo
-import android.graphics.Color
 import android.os.Bundle
 import android.os.IBinder
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import androidx.compose.ui.semantics.text
-import androidx.core.view.updateLayoutParams
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
-import androidx.glance.visibility
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -28,12 +22,13 @@ import com.example.tvapp.service.PlaybackService
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-class MainActivity : FragmentActivity() {
+class MainActivity : FragmentActivity(), PairingFragment.PairingListener {
 
     private lateinit var binding: ActivityMainBinding
     private var playbackEngine: PlaybackEngine? = null
     private var playerController: PlayerController? = null
     private var isBound = false
+    private var currentPairingCode: String? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
@@ -76,12 +71,13 @@ class MainActivity : FragmentActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val serviceIntent = Intent(this, PlaybackService::class.java)
-        startService(serviceIntent)
+        // Removed startService from here. It will now start in onStart().
     }
 
     override fun onStart() {
         super.onStart()
+        val serviceIntent = Intent(this, PlaybackService::class.java)
+        startService(serviceIntent) // Service now starts when activity is visible
         Intent(this, PlaybackService::class.java).also {
             bindService(it, connection, Context.BIND_AUTO_CREATE)
         }
@@ -93,6 +89,19 @@ class MainActivity : FragmentActivity() {
             unbindService(connection)
             isBound = false
         }
+        // Explicitly stop the service when the activity is no longer visible
+        val serviceIntent = Intent(this, PlaybackService::class.java)
+        stopService(serviceIntent)
+    }
+
+    override fun onPairingComplete(deviceCode: String) {
+        // 1. Remove the web pairing fragment to reveal the native UI underneath.
+        supportFragmentManager.findFragmentById(R.id.fragment_container)?.let {
+            supportFragmentManager.beginTransaction().remove(it).commit()
+        }
+
+        // 2. Tell the engine that pairing is successful, passing the deviceCode saved by the web.
+        playbackEngine?.onPairingSuccess(deviceCode)
     }
 
     private fun applyOrientation(orientation: String) {
@@ -104,9 +113,16 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun updateUiForState(state: PlaybackState) {
+        if (state is PlaybackState.NeedsPairing) {
+            // The engine generates the code, and we pass it to the fragment.
+            this.currentPairingCode = state.pairingCode
+            swapFragment(PairingFragment.newInstance(state.pairingCode))
+            binding.statusTextview.visibility = View.GONE
+            binding.fragmentContainer.visibility = View.VISIBLE
+            return
+        }
 
         val statusMessage = when (state) {
-            is PlaybackState.NeedsPairing -> "Pairing Code:\n${state.pairingCode}"
             is PlaybackState.Syncing -> "Syncing..."
             is PlaybackState.Preparing -> "Preparing ${state.item.type}..."
             is PlaybackState.Error -> "Error: ${state.message}"
@@ -120,7 +136,6 @@ class MainActivity : FragmentActivity() {
             binding.statusTextview.visibility = View.GONE
         }
 
-        // --- Fragment Swapping Logic ---
         val isPlayingOrPreparing = state is PlaybackState.Playing ||
                 state is PlaybackState.PlayingWeb ||
                 state is PlaybackState.Preparing
@@ -152,32 +167,6 @@ class MainActivity : FragmentActivity() {
                 else -> null
             }
             newFragment?.let { swapFragment(it) }
-        }
-
-        // --- Overlay Style Logic ---
-        val isBlocking = state is PlaybackState.NeedsPairing || state is PlaybackState.Error
-        if (isBlocking) {
-            binding.statusTextview.apply {
-                gravity = Gravity.CENTER
-                setBackgroundColor(if (state is PlaybackState.Error) Color.RED else Color.TRANSPARENT)
-                textSize = if (state is PlaybackState.NeedsPairing) 48f else 20f
-                updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                    width = ViewGroup.LayoutParams.MATCH_PARENT
-                    height = ViewGroup.LayoutParams.MATCH_PARENT
-                    setMargins(0, 0, 0, 0)
-                }
-            }
-        } else {
-            binding.statusTextview.apply {
-                gravity = Gravity.START
-                background = getDrawable(R.drawable.status_background)
-                textSize = 16f
-                updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                    width = ViewGroup.LayoutParams.WRAP_CONTENT
-                    height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    setMargins(24, 24, 24, 24)
-                }
-            }
         }
     }
 

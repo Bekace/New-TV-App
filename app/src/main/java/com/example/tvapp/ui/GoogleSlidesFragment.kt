@@ -1,15 +1,10 @@
 package com.example.tvapp.ui
 
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.fragment.app.Fragment
 import com.example.tvapp.databinding.FragmentGoogleSlidesBinding
 
@@ -17,6 +12,8 @@ class GoogleSlidesFragment : Fragment() {
 
     private var _binding: FragmentGoogleSlidesBinding? = null
     private val binding get() = _binding!!
+
+    private lateinit var webView: WebView
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -30,80 +27,36 @@ class GoogleSlidesFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val url = arguments?.getString(ARG_WEB_URL) ?: return
-        setupWebView()
-<<<<<<< HEAD
-=======
-        // The URL is loaded directly from the CMS, assuming it is already the correct embed URL.
->>>>>>> 2ba9d17e9b76c55abb22feceae21672220ffc1ed
-        binding.webView.loadUrl(url)
-    }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
-        binding.webView.apply {
-            webViewClient = object : WebViewClient() {
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    binding.progressBar.visibility = View.VISIBLE
-                    binding.webView.visibility = View.INVISIBLE
-                }
+        // Get the shared WebView instance
+        webView = WebViewManager.getWebView(requireContext())
 
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    binding.progressBar.visibility = View.GONE
-                    binding.webView.visibility = View.VISIBLE
-                }
-            }
+        // Add the WebView to our fragment's layout
+        binding.root.addView(
+            webView,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
 
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36"
-                setSupportZoom(false)
-                builtInZoomControls = false
-            }
-
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            isFocusable = false
-            isClickable = false
-            setOnTouchListener { _, _ -> true }
+        // Only load the URL if it's different from the one already in the WebView
+        if (webView.url != url) {
+            binding.progressBar.visibility = View.VISIBLE
+            webView.visibility = View.INVISIBLE
+            webView.loadUrl(url)
+        } else {
+            // If the URL is the same, the content is already loaded.
+            // Hide the progress bar immediately.
+            binding.progressBar.visibility = View.GONE
         }
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
-<<<<<<< HEAD
-        // --- THE DEFINITIVE WEBVIEW MEMORY LEAK FIX ---
-        binding.webView.apply {
-            // Detach from the view hierarchy before destroying.
-            (parent as? ViewGroup)?.removeView(this)
-            stopLoading()
-            // Clear history, cache, and other state.
-            clearHistory()
-            clearCache(true)
-            clearFormData()
-            // Finally, destroy the webview.
-            destroy()
-        }
-=======
-        // --- Definitive WebView Cleanup to Prevent Memory Leaks ---
-        binding.webView.apply {
-            // 1. Stop any loading
-            stopLoading()
-            // 2. Clear history, cache, and other state
-            clearHistory()
-            clearCache(true)
-            clearFormData()
-            // 3. Detach from the view hierarchy before destroying
-            (parent as? ViewGroup)?.removeView(this)
-            // 4. Finally, destroy the webview
-            destroy()
-        }
-        // --------------------------------------------------------
->>>>>>> 2ba9d17e9b76c55abb22feceae21672220ffc1ed
+        // Detach the WebView from this fragment's view hierarchy
+        // so it can be re-used by the next fragment.
+        WebViewManager.detachWebView()
         _binding = null
     }
 
