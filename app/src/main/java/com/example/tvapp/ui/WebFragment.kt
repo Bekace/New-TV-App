@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,13 +31,16 @@ class WebFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val url = arguments?.getString(ARG_WEB_URL) ?: return
-        setupWebView()
+        val scaleType = arguments?.getString(ARG_SCALE_TYPE) ?: "fit"
+        setupWebView(scaleType)
         binding.webView.loadUrl(url)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
+    private fun setupWebView(scaleType: String) {
         binding.webView.apply {
+            webChromeClient = WebChromeClient()
+
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
@@ -58,6 +62,16 @@ class WebFragment : Fragment() {
                 databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false // Allow autoplay for embedded media
 
+                // --- Scale and viewport settings ---
+                if (scaleType == "fit") {
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                } else {
+                    // For "fill" or "stretch", don't zoom out the content.
+                    loadWithOverviewMode = false
+                    useWideViewPort = false
+                }
+
                 // --- Security and general settings ---
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36"
@@ -76,32 +90,28 @@ class WebFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        // --- Definitive WebView Cleanup to Prevent Memory Leaks ---
         binding.webView.apply {
-            // 1. Stop any loading
             stopLoading()
-            // 2. Clear history, cache, and other state
             clearHistory()
             clearCache(true)
             clearFormData()
-            // 3. Detach from the view hierarchy before destroying
             (parent as? ViewGroup)?.removeView(this)
-            // 4. Finally, destroy the webview
             destroy()
         }
-        // --------------------------------------------------------
         _binding = null
     }
 
     companion object {
         private const val ARG_WEB_URL = "web_url"
         private const val ARG_WEB_DURATION = "web_duration"
+        private const val ARG_SCALE_TYPE = "scale_type"
 
-        fun newInstance(url: String, duration: Long): WebFragment {
+        fun newInstance(url: String, duration: Long, scaleType: String): WebFragment {
             return WebFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_WEB_URL, url)
                     putLong(ARG_WEB_DURATION, duration)
+                    putString(ARG_SCALE_TYPE, scaleType)
                 }
             }
         }

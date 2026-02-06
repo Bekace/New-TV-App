@@ -31,32 +31,14 @@ class GoogleSlidesFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val url = arguments?.getString(ARG_WEB_URL) ?: return
-        setupWebView()
-        binding.webView.loadUrl(formatUrlForGoogleSlides(url))
-    }
-
-    private fun formatUrlForGoogleSlides(originalUrl: String): String {
-        var embedUrl = originalUrl
-
-        // Replace /edit or /pub with /embed to get the correct presentation mode.
-        embedUrl = embedUrl.replace("/edit", "/embed")
-        embedUrl = embedUrl.replace("/pub", "/embed")
-
-        // Append necessary parameters for kiosk/signage playback.
-        if (!embedUrl.contains("?")) {
-            embedUrl += "?"
-        } else {
-            embedUrl += "&"
-        }
-        embedUrl += "start=true&loop=true&rm=minimal"
-
-        return embedUrl
+        val scaleType = arguments?.getString(ARG_SCALE_TYPE) ?: "fit"
+        setupWebView(scaleType)
+        binding.webView.loadUrl(url)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
+    private fun setupWebView(scaleType: String) {
         binding.webView.apply {
-            // Add a WebChromeClient for progress and other browser UI events.
             webChromeClient = WebChromeClient()
 
             webViewClient = object : WebViewClient() {
@@ -78,6 +60,15 @@ class GoogleSlidesFragment : Fragment() {
                 domStorageEnabled = true
                 databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
+
+                if (scaleType == "fit") {
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                } else {
+                    loadWithOverviewMode = false
+                    useWideViewPort = false
+                }
+
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36"
                 setSupportZoom(false)
@@ -85,6 +76,7 @@ class GoogleSlidesFragment : Fragment() {
             }
 
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
             isFocusable = false
             isClickable = false
             setOnTouchListener { _, _ -> true }
@@ -93,16 +85,12 @@ class GoogleSlidesFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        // --- THE DEFINITIVE WEBVIEW MEMORY LEAK FIX ---
         binding.webView.apply {
-            // Detach from the view hierarchy before destroying.
-            (parent as? ViewGroup)?.removeView(this)
             stopLoading()
-            // Clear history, cache, and other state.
             clearHistory()
             clearCache(true)
             clearFormData()
-            // Finally, destroy the webview.
+            (parent as? ViewGroup)?.removeView(this)
             destroy()
         }
         _binding = null
@@ -111,12 +99,14 @@ class GoogleSlidesFragment : Fragment() {
     companion object {
         private const val ARG_WEB_URL = "web_url"
         private const val ARG_WEB_DURATION = "web_duration"
+        private const val ARG_SCALE_TYPE = "scale_type"
 
-        fun newInstance(url: String, duration: Long): GoogleSlidesFragment {
+        fun newInstance(url: String, duration: Long, scaleType: String): GoogleSlidesFragment {
             return GoogleSlidesFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_WEB_URL, url)
                     putLong(ARG_WEB_DURATION, duration)
+                    putString(ARG_SCALE_TYPE, scaleType)
                 }
             }
         }

@@ -1,6 +1,3 @@
-// Crash fix and comment added by Gemini.
-// Cache logic removed by Gemini.
-// Corrected polling logic by Gemini.
 package com.example.tvapp.engine
 
 import android.content.Context
@@ -29,11 +26,13 @@ import java.util.TimeZone
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import java.util.concurrent.Executors
+import kotlin.system.exitProcess
 
 sealed class PlaybackState {
     data object Idle : PlaybackState()
     data class NeedsPairing(val pairingCode: String) : PlaybackState()
     data object Syncing : PlaybackState()
+    data object NoContent : PlaybackState() // New state for empty playlist
     data class Preparing(val item: PlaylistItem) : PlaybackState()
     data class Playing(val item: PlaylistItem, val assetUri: Uri) : PlaybackState()
     data class PlayingWeb(val item: PlaylistItem) : PlaybackState()
@@ -55,14 +54,73 @@ class PlaybackEngine(
     private val _orientation = MutableStateFlow("landscape")
     val orientation: StateFlow<String> = _orientation.asStateFlow()
 
+    private val _backgroundColor = MutableStateFlow("#000000")
+    val backgroundColor: StateFlow<String> = _backgroundColor.asStateFlow()
+
+    private val _defaultTransition = MutableStateFlow("none")
+    val defaultTransition: StateFlow<String> = _defaultTransition.asStateFlow()
+
+    private val _deviceVolume = MutableStateFlow(-1)
+    val deviceVolume: StateFlow<Int> = _deviceVolume.asStateFlow()
+
+    private val _screenBrightness = MutableStateFlow(-1)
+    val screenBrightness: StateFlow<Int> = _screenBrightness.asStateFlow()
+
+    // private val _cacheUsageBytes = MutableStateFlow(0L) // Commented out: New StateFlow for cache usage
+    // val cacheUsageBytes: StateFlow<Long> = _cacheUsageBytes.asStateFlow() // Commented out
+
     private val engineScope = CoroutineScope(PlaybackEngineDispatcher + SupervisorJob())
     private var playbackJob: Job? = null
     private var heartbeatJob: Job? = null
     private var configPollJob: Job? = null
     private var mediaContinuation: CancellableContinuation<Unit>? = null
+    
+    val deviceCode: String?
+        get() = devicePreferences.screenCode
 
     @Volatile
     private var playlistHasUpdate = false
+
+    // --- Diagnostics Actions ---
+    fun forceSync() {
+        Log.d("PlaybackEngine", "Force sync requested.")
+        playlistHasUpdate = true
+        // Interrupt the current delay to make the sync happen faster
+        mediaContinuation?.cancel()
+    }
+
+    fun clearCache() {
+        Log.d("PlaybackEngine", "Clear cache requested.")
+        engineScope.launch {
+            // Clear video cache
+            playerController.clearCache()
+            // Clear image cache
+            context.imageLoader.diskCache?.clear()
+            context.imageLoader.memoryCache?.clear()
+            // Update UI immediately after clearing
+            // updateCacheUsage() // Commented out
+            // Force a sync to re-download necessary content
+            forceSync()
+        }
+    }
+
+    fun rePairDevice() {
+        Log.d("PlaybackEngine", "Re-pair requested.")
+        engineScope.launch {
+            // Clear saved device code
+            devicePreferences.screenCode = null
+            // Force a restart of the lifecycle to trigger re-registration
+            forceSync()
+        }
+    }
+
+    fun rebootApp() {
+        Log.d("PlaybackEngine", "Reboot requested.")
+        // A simple and effective way to restart the entire application process.
+        // The foreground service should be automatically restarted by the OS.
+        exitProcess(0)
+    }
+    // -------------------------
 
     fun start() {
         if (playbackJob?.isActive == true) return
@@ -83,6 +141,16 @@ class PlaybackEngine(
         PlaybackEngineDispatcher.close()
     }
 
+    fun pauseHeartbeat() {
+        Log.d("PlaybackEngine", "Heartbeat paused.")
+        heartbeatJob?.cancel()
+    }
+
+    fun resumeHeartbeat() {
+        Log.d("PlaybackEngine", "Heartbeat resumed.")
+        deviceCode?.let { startHeartbeat(it) }
+    }
+
     private suspend fun CoroutineScope.runLifecycle() {
         while (isActive) {
             try {
@@ -98,7 +166,7 @@ class PlaybackEngine(
                 if (t is CancellationException) throw t
                 Log.e("PlaybackEngine", "Critical error in lifecycle", t)
                 withContext(Dispatchers.Main) {
-                    _state.value = PlaybackState.Error("A critical error occurred: ${"$"}{t.message}. Retrying...")
+                    _state.value = PlaybackState.Error("A critical error occurred: ${t.message}. Retrying...")
                 }
                 delay(15_000)
             }
@@ -106,35 +174,28 @@ class PlaybackEngine(
     }
 
     private suspend fun CoroutineScope.getOrRegisterDevice(): String {
-        val savedCode = devicePreferences.screenCode
-        if (savedCode != null) return savedCode
-
-        val newDeviceCode = generateDeviceCode()
-        withContext(Dispatchers.Main) { _state.value = PlaybackState.Syncing }
-
-        while (isActive) {
-            try {
-                val deviceInfo = DeviceInfo(
-                    userAgent = "Android TV App / ${"$"}{Build.MODEL}",
-                    timestamp = getIsoTimestamp(),
-                    url = "https://v0-xkreen-ai.vercel.app/player"
-                )
-                val request = DeviceRegisterRequest(newDeviceCode, deviceInfo)
-                cmsService.registerDevice(request)
-                devicePreferences.screenCode = newDeviceCode
-                return newDeviceCode
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.e("PlaybackEngine", "Failed to register device", e)
-                withContext(Dispatchers.Main) {
-                    _state.value = PlaybackState.Error("Failed to register with server. Retrying...")
+        return devicePreferences.screenCode ?: run {
+            val newDeviceCode = generateDeviceCode()
+            withContext(Dispatchers.Main) { _state.value = PlaybackState.Syncing }
+            
+            while (isActive) {
+                try {
+                    val deviceInfo = DeviceInfo(userAgent = "Android TV App / ${Build.MODEL}", timestamp = getIsoTimestamp(), url = "https://v0-xkreen-ai.vercel.app/player")
+                    val request = DeviceRegisterRequest(newDeviceCode, deviceInfo)
+                    cmsService.registerDevice(request)
+                    devicePreferences.screenCode = newDeviceCode
+                    return@run newDeviceCode
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.e("PlaybackEngine", "Failed to register device", e)
+                    withContext(Dispatchers.Main) { _state.value = PlaybackState.Error("Failed to register with server. Retrying...") }
+                    delay(10_000)
                 }
-                delay(10_000)
             }
+            throw CancellationException("Scope inactive, cannot register device")
         }
-        throw CancellationException("Scope inactive, cannot register device")
     }
-
+    
     private suspend fun CoroutineScope.checkAndPollUntilPaired(deviceCode: String): Boolean {
         withContext(Dispatchers.Main) { _state.value = PlaybackState.Syncing }
         try {
@@ -144,9 +205,9 @@ class PlaybackEngine(
             }
         } catch (e: Exception) {
             if (e is CancellationException) return false
-            val errorMsg = if (e is HttpException) "Server returned error ${"$"}{e.code()}" else e.message
-            Log.e("PlaybackEngine", "Failed to perform initial pairing check: ${"$"}{errorMsg}", e)
-            withContext(Dispatchers.Main) { _state.value = PlaybackState.Error("Failed to check pairing status (${'$'}errorMsg). Retrying...") }
+            val errorMsg = if (e is HttpException) "Server returned error ${e.code()}" else e.message
+            Log.e("PlaybackEngine", "Failed to perform initial pairing check: $errorMsg", e)
+            withContext(Dispatchers.Main) { _state.value = PlaybackState.Error("Failed to check pairing status ($errorMsg). Retrying...") }
             delay(5000)
             return false
         }
@@ -183,7 +244,7 @@ class PlaybackEngine(
                         appVersion = "1.0.0",
                         status = "online",
                         currentItemId = currentItem?.id,
-                        cacheUsageBytes = 0
+                        cacheUsageBytes = 0L // Passed a default value
                     )
                     cmsService.postHeartbeat(deviceCode, payload)
                 } catch (e: Exception) {
@@ -201,31 +262,74 @@ class PlaybackEngine(
                 val payload = PlaybackEventPayload(eventType, itemId, message)
                 cmsService.postEvent(deviceCode, payload)
             } catch (e: Exception) {
-                Log.w("PlaybackEngine", "Failed to send event ${"$"}{eventType} for item ${"$"}{itemId}", e)
+                Log.w("PlaybackEngine", "Failed to send event $eventType for item $itemId", e)
             }
         }
     }
 
     private suspend fun CoroutineScope.runContentLoop(deviceCode: String) {
         var playlistItems: List<PlaylistItem> = emptyList()
+        var shuffleIsEnabled = false
+        var audioManagementIsEnabled = false
 
         while (isActive) {
             try {
                 if (playlistHasUpdate || playlistItems.isEmpty()) {
                     withContext(Dispatchers.Main) { _state.value = PlaybackState.Syncing }
                     val screenConfig = cmsService.getScreenConfig(deviceCode)
+                    val screen = screenConfig.screen
 
-                    // **FIX:** Create a stable signature of the content.
-                    val contentSignature = screenConfig.screen.content.joinToString { it.id }
-                    devicePreferences.configHash = contentSignature.hashCode()
+                    val configSignature = (
+                            screenConfig.content.joinToString { it.id } +
+                            screen.orientation +
+                            (screen.shuffle ?: false) +
+                            screen.scaleImage +
+                            screen.scaleVideo +
+                            screen.scaleDocument +
+                            screen.backgroundColor +
+                            screen.defaultTransition +
+                            (screen.enableAudioManagement ?: true) +
+                            (screen.volume ?: -1) +
+                            (screen.brightness ?: -1)
+                        ).hashCode()
+                    
+                    devicePreferences.configHash = configSignature
 
-                    withContext(Dispatchers.Main) { _orientation.value = screenConfig.screen.orientation }
-                    playlistItems = screenConfig.screen.content.map { it.toPlaylistItem() }
+                    shuffleIsEnabled = screen.shuffle == true
+                    audioManagementIsEnabled = screen.enableAudioManagement ?: true
+
+                    withContext(Dispatchers.Main) {
+                        _orientation.value = screen.orientation
+                        _backgroundColor.value = screen.backgroundColor ?: "#000000"
+                        _defaultTransition.value = screen.defaultTransition ?: "none"
+                        _deviceVolume.value = screen.volume ?: -1
+                        _screenBrightness.value = screen.brightness ?: -1
+                    }
+                    
+                    val imageScaleMode = screen.scaleImage ?: "fit"
+                    val videoScaleMode = screen.scaleVideo ?: "fit"
+                    val documentScaleMode = screen.scaleDocument ?: "fit"
+                    
+                    var tempPlaylist = screenConfig.content.mapNotNull { 
+                        it.toPlaylistItem(
+                            imageScaleMode = imageScaleMode, 
+                            videoScaleMode = videoScaleMode,
+                            documentScaleMode = documentScaleMode
+                        ) 
+                    }
+                    
+                    if (shuffleIsEnabled) {
+                        tempPlaylist = tempPlaylist.shuffled()
+                    }
+                    
+                    playlistItems = tempPlaylist
                     playlistHasUpdate = false
+                    
+                    // updateCacheUsage() // Commented out
                 }
 
                 if (playlistItems.isEmpty()) {
-                    withContext(Dispatchers.Main) { _state.value = PlaybackState.Error("No content assigned. Waiting...") }
+                    withContext(Dispatchers.Main) { _state.value = PlaybackState.NoContent }
                     delay(30_000)
                     continue
                 }
@@ -245,14 +349,20 @@ class PlaybackEngine(
                     sendEvent("item_started", deviceCode, currentItem.id)
 
                     when (currentItem.type) {
-                        "video" -> handleVideoItem(currentItem)
+                        "video" -> handleVideoItem(currentItem, audioManagementIsEnabled)
                         "image" -> handleMediaItem(currentItem)
                         "web", "googleslides" -> handleWebItem(currentItem)
-                        else -> Log.w("PlaybackEngine", "Unsupported content type: ${"$"}{currentItem.type}")
+                        else -> Log.w("PlaybackEngine", "Unsupported content type: ${currentItem.type}")
                     }
                     sendEvent("item_ended", deviceCode, currentItem.id)
                     if (!isActive) break
                 }
+
+                if (shuffleIsEnabled) {
+                    Log.d("PlaybackEngine", "Reshuffling playlist for next loop.")
+                    playlistItems = playlistItems.shuffled()
+                }
+
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e("PlaybackEngine", "Error in content loop", e)
@@ -260,8 +370,8 @@ class PlaybackEngine(
                 currentItem?.let { sendEvent("item_error", deviceCode, it.id, e.message) }
 
                 withContext(Dispatchers.Main) {
-                    val errorMsg = if (e is HttpException) "Server returned error ${"$"}{e.code()}" else e.message
-                    _state.value = PlaybackState.Error("Error loading content: ${"$"}{errorMsg}. Retrying...")
+                    val errorMsg = if (e is HttpException) "Server returned error ${e.code()}" else e.message
+                    _state.value = PlaybackState.Error("Error loading content: $errorMsg. Retrying...")
                 }
                 delay(10_000)
             }
@@ -281,10 +391,17 @@ class PlaybackEngine(
                     }
                 }
             } catch (e: Exception) {
-                Log.w("PlaybackEngine", "Failed to preload item: ${"$"}{item.src}", e)
+                Log.w("PlaybackEngine", "Failed to preload item: ${item.src}", e)
             }
         }
     }
+
+    // private fun updateCacheUsage() { // Commented out
+    //     engineScope.launch(Dispatchers.IO) { // Commented out
+    //         val videoCacheSize = playerController.getCacheSizeBytes() // Commented out
+    //         val imageCacheSize = context.imageLoader.diskCache?.size ?: 0L // Commented out
+    //         _cacheUsageBytes.emit(videoCacheSize + imageCacheSize) // Commented out
+    //     } // Commented out
 
     private fun startConfigPolling(deviceCode: String) {
         configPollJob?.cancel()
@@ -293,12 +410,25 @@ class PlaybackEngine(
                 delay(30_000)
                 try {
                     val newConfig = cmsService.getScreenConfig(deviceCode)
+                    val newScreen = newConfig.screen
 
-                    // **FIX:** Create a stable signature for comparison.
-                    val newContentSignature = newConfig.screen.content.joinToString { it.id }
-                    if (newContentSignature.hashCode() != devicePreferences.configHash) {
+                    val newConfigSignature = (
+                            newConfig.content.joinToString { it.id } +
+                            newScreen.orientation +
+                            (newScreen.shuffle ?: false) +
+                            newScreen.scaleImage +
+                            newScreen.scaleVideo +
+                            newScreen.scaleDocument +
+                            newScreen.backgroundColor +
+                            newScreen.defaultTransition +
+                            (newScreen.enableAudioManagement ?: true) +
+                            (newScreen.volume ?: -1) +
+                            (newScreen.brightness ?: -1)
+                        ).hashCode()
+
+                    if (newConfigSignature != devicePreferences.configHash) {
                         playlistHasUpdate = true
-                        Log.d("PlaybackEngine", "Playlist update detected by poller.")
+                        Log.d("PlaybackEngine", "Config update detected by poller.")
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -308,8 +438,10 @@ class PlaybackEngine(
         }
     }
 
-    private suspend fun handleVideoItem(item: PlaylistItem) {
+    private suspend fun handleVideoItem(item: PlaylistItem, audioManagementEnabled: Boolean) {
         withContext(Dispatchers.Main) {
+            playerController.setMuted(audioManagementEnabled)
+            
             _state.value = PlaybackState.Playing(item, Uri.parse(item.src))
             suspendCancellableCoroutine { continuation ->
                 mediaContinuation = continuation
@@ -364,7 +496,7 @@ class PlaybackEngine(
     override fun onPlaybackError(error: PlaybackException) {
         Log.e("PlayerController", "Playback Error", error)
         val currentItem = (_state.value as? PlaybackState.Playing)?.item
-        currentItem?.let { sendEvent("playback_error", devicePreferences.screenCode ?: "unknown", it.id, error.message) }
+        currentItem?.let { sendEvent("playback_error", deviceCode ?: "unknown", it.id, error.message) }
         mediaContinuation?.resume(Unit)
         mediaContinuation = null
     }

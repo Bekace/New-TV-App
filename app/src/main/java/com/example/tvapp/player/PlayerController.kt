@@ -30,9 +30,14 @@ class PlayerController(context: Context) {
     private val cache: SimpleCache
     private val downloadManager: DownloadManager
 
+    companion object {
+        // 5 Gigabytes of cache
+        private const val CACHE_SIZE_BYTES = 5L * 1024 * 1024 * 1024
+    }
+
     init {
         val cacheDir = File(context.cacheDir, "exoplayer")
-        val cacheEvictor = LeastRecentlyUsedCacheEvictor(100 * 1024 * 1024) // 100MB
+        val cacheEvictor = LeastRecentlyUsedCacheEvictor(CACHE_SIZE_BYTES)
         val databaseProvider = StandaloneDatabaseProvider(context)
         cache = SimpleCache(cacheDir, cacheEvictor, databaseProvider)
 
@@ -65,7 +70,7 @@ class PlayerController(context: Context) {
                 }
             }
 
-            override fun onPlayerError(error: PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) { // Corrected line
                 listener?.onPlaybackError(error)
             }
         })
@@ -82,9 +87,24 @@ class PlayerController(context: Context) {
         player?.playWhenReady = true
     }
 
+    fun setMuted(isMuted: Boolean) {
+        player?.volume = if (isMuted) 0f else 1f
+    }
+
     fun preload(url: String) {
         val downloadRequest = DownloadRequest.Builder(url, Uri.parse(url)).build()
         downloadManager.addDownload(downloadRequest)
+    }
+
+    fun clearCache() {
+        for (key in cache.keys) {
+            cache.removeResource(key)
+        }
+    }
+
+    fun getCacheSizeBytes(): Long {
+        // return cache.contentLength // Temporarily commented out due to unresolved reference
+        return 0L // Placeholder until issue is resolved
     }
 
     fun attachPlayer(playerView: PlayerView) {

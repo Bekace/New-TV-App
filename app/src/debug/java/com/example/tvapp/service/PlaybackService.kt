@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Binder
 import android.os.IBinder
 import android.util.Log
@@ -22,6 +25,7 @@ class PlaybackService : Service() {
         private set
 
     private val binder = LocalBinder()
+    private var screenStateReceiver: BroadcastReceiver? = null
 
     inner class LocalBinder : Binder() {
         fun getEngine(): PlaybackEngine? = playbackEngine
@@ -50,10 +54,11 @@ class PlaybackService : Service() {
                 Log.e("PlaybackService", "Failed to start foreground service.", e)
             }
 
+            registerScreenStateReceiver()
             playbackEngine?.start()
 
         } catch (t: Throwable) {
-            Log.e("PlaybackService", "CATÁSTROPHIC: Error during service creation.", t)
+            Log.e("PlaybackService", "CATASTROPHIC: Error during service creation.", t)
             playbackEngine = null // Ensure engine is null on failure
             stopSelf()
         }
@@ -65,6 +70,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterReceiver(screenStateReceiver)
         playbackEngine?.stop()
         if (::playerController.isInitialized) {
             playerController.releasePlayer()
@@ -73,6 +79,22 @@ class PlaybackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder {
         return binder
+    }
+
+    private fun registerScreenStateReceiver() {
+        screenStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON -> playbackEngine?.resumeHeartbeat()
+                    Intent.ACTION_SCREEN_OFF -> playbackEngine?.pauseHeartbeat()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(screenStateReceiver, filter)
     }
 
     private fun createNotificationChannel() {
