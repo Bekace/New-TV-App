@@ -11,6 +11,6 @@ data class PlaylistItem(
     val src: String,
     val duration: Long? = null,
     val fit: String,
-    val cachePolicy: String,
-    val mute: Boolean? = null
+    val cachePolicy: String
+    // mute field is no longer needed here
 )
